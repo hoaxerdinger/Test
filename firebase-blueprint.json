@@ -1,0 +1,93 @@
+{
+  "entities": {
+    "HeroSave": {
+      "title": "HeroSave",
+      "description": "Persistent hero save profile including stats, job levels, inventory, crafted gear, quests, and overworld coordinates.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the hero owner." },
+        "heroName": { "type": "string", "description": "Hero display name (1-24 chars)." },
+        "jobId": { "type": "string", "description": "Currently active job class ID." },
+        "level": { "type": "integer", "description": "Hero character level (>= 1)." },
+        "xp": { "type": "integer", "description": "Current accumulated experience points." },
+        "gil": { "type": "integer", "description": "Current Gil currency." },
+        "statPoints": { "type": "integer", "description": "Unspent stat points awarded from leveling and quests." },
+        "skillPoints": { "type": "integer", "description": "Unspent skill points awarded from leveling and quests." },
+        "strStat": { "type": "integer", "description": "Allocated Strength stat." },
+        "agiStat": { "type": "integer", "description": "Allocated Agility stat." },
+        "vitStat": { "type": "integer", "description": "Allocated Vitality stat." },
+        "intStat": { "type": "integer", "description": "Allocated Intelligence stat." },
+        "sprStat": { "type": "integer", "description": "Allocated Spirit stat." },
+        "currentHp": { "type": "integer", "description": "Hero current HP." },
+        "currentMp": { "type": "integer", "description": "Hero current MP." },
+        "mapX": { "type": "integer", "description": "World map X tile coordinate." },
+        "mapY": { "type": "integer", "description": "World map Y tile coordinate." },
+        "storyChapter": { "type": "integer", "description": "Unlocked story campaign chapter (1-5)." },
+        "soloPartyMode": { "type": "boolean", "description": "True for lone wolf solo play, false for 4-hero companion party." },
+        "equippedWeaponId": { "type": "string", "description": "Equipped weapon item ID." },
+        "equippedArmorId": { "type": "string", "description": "Equipped armor item ID." },
+        "equippedAccessoryId": { "type": "string", "description": "Equipped accessory item ID." },
+        "unlockedJobs": { "type": "array", "description": "List of unlocked job class IDs." },
+        "jobLevels": { "type": "object", "description": "Map of jobId to job level." },
+        "skillRanks": { "type": "object", "description": "Map of skillId to unlocked rank." },
+        "equippedSkillIds": { "type": "array", "description": "List of up to 6 equipped active/passive skill IDs." },
+        "inventory": { "type": "object", "description": "Map of itemId to quantity." },
+        "gearTiers": { "type": "object", "description": "Map of gear itemId to forged upgrade tier." },
+        "gearElements": { "type": "object", "description": "Map of gear itemId to infused element." },
+        "activeQuests": { "type": "array", "description": "List of active quest IDs." },
+        "completedQuests": { "type": "array", "description": "List of completed quest IDs." },
+        "questProgress": { "type": "object", "description": "Map of questId to integer progress." },
+        "weather": { "type": "string", "description": "Current overworld dynamic weather key." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last save." }
+      },
+      "required": [
+        "userId", "heroName", "jobId", "level", "xp", "gil",
+        "statPoints", "skillPoints", "strStat", "agiStat", "vitStat", "intStat", "sprStat",
+        "currentHp", "currentMp", "mapX", "mapY", "storyChapter", "soloPartyMode",
+        "equippedWeaponId", "equippedArmorId", "equippedAccessoryId",
+        "unlockedJobs", "jobLevels", "skillRanks", "equippedSkillIds",
+        "inventory", "gearTiers", "gearElements",
+        "activeQuests", "completedQuests", "questProgress", "weather",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "PartyRoom": {
+      "title": "PartyRoom",
+      "description": "Real-time multiplayer co-op party lobby and shared raid encounter.",
+      "type": "object",
+      "properties": {
+        "hostId": { "type": "string", "description": "UID of the party leader." },
+        "roomCode": { "type": "string", "description": "Room code matching document ID." },
+        "title": { "type": "string", "description": "Party room title." },
+        "status": { "type": "string", "enum": ["LOBBY", "BATTLE", "CLOSED"], "description": "Room lifecycle state." },
+        "memberUids": { "type": "array", "description": "Up to 4 member UIDs." },
+        "members": { "type": "object", "description": "Map of UID to member summary state." },
+        "bossId": { "type": "string", "description": "Selected raid boss ID." },
+        "bossName": { "type": "string", "description": "Selected raid boss name." },
+        "bossHp": { "type": "integer", "description": "Current raid boss HP." },
+        "bossMaxHp": { "type": "integer", "description": "Maximum raid boss HP." },
+        "weather": { "type": "string", "description": "Active battle weather." },
+        "turnCount": { "type": "integer", "description": "Total co-op turns taken." },
+        "lastEvent": { "type": "string", "description": "Latest party combat or lobby log entry." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update." }
+      },
+      "required": [
+        "hostId", "roomCode", "title", "status", "memberUids", "members",
+        "bossId", "bossName", "bossHp", "bossMaxHp", "weather", "turnCount", "lastEvent",
+        "createdAt", "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/HeroSave" },
+      "description": "Per-user RPG hero cloud save data."
+    },
+    "/parties/{partyId}": {
+      "schema": { "$ref": "#/entities/PartyRoom" },
+      "description": "Co-op multiplayer party rooms keyed by room code."
+    }
+  }
+}

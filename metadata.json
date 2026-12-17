@@ -1,0 +1,6 @@
+{
+  "name": "Crystal Saga",
+  "description": "A retro pixel-art turn-based RPG inspired by classic 16-bit adventures, featuring solo and party multiplayer, classic and new job classes, crafting, dynamic weather, world map exploration, quests, and chiptune music.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">Crystal Saga</string>
+    <string name="sign_in_title">Crystal Saga</string>
+    <string name="sign_in_subtitle">Four Crystals. Ten Jobs. One Shattered Realm.</string>
+    <string name="sign_in_google">Sign in with Google</string>
+    <string name="sign_in_note">Cloud save &amp; co-op party sync powered by your Google account</string>
+    <string name="nav_world">World</string>
+    <string name="nav_party">Hero &amp; Jobs</string>
+    <string name="nav_craft">Forge &amp; Bag</string>
+    <string name="nav_quests">Quests</string>
+    <string name="nav_coop">Co-Op</string>
+</resources>

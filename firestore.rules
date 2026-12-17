@@ -1,0 +1,211 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isStringListBounded(listVal, maxLen) {
+      return listVal is list &&
+             listVal.size() <= maxLen &&
+             (listVal.size() == 0 || listVal[0] is string);
+    }
+
+    function isValidHeroSave(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.heroName is string && data.heroName.size() >= 1 && data.heroName.size() <= 24 &&
+             data.jobId is string && data.jobId.size() >= 1 && data.jobId.size() <= 32 &&
+             data.level is int && data.level >= 1 && data.level <= 99 &&
+             data.xp is int && data.xp >= 0 &&
+             data.gil is int && data.gil >= 0 &&
+             data.statPoints is int && data.statPoints >= 0 &&
+             data.skillPoints is int && data.skillPoints >= 0 &&
+             data.strStat is int && data.strStat >= 1 && data.strStat <= 999 &&
+             data.agiStat is int && data.agiStat >= 1 && data.agiStat <= 999 &&
+             data.vitStat is int && data.vitStat >= 1 && data.vitStat <= 999 &&
+             data.intStat is int && data.intStat >= 1 && data.intStat <= 999 &&
+             data.sprStat is int && data.sprStat >= 1 && data.sprStat <= 999 &&
+             data.currentHp is int && data.currentHp >= 0 &&
+             data.currentMp is int && data.currentMp >= 0 &&
+             data.mapX is int && data.mapX >= 0 && data.mapX <= 23 &&
+             data.mapY is int && data.mapY >= 0 && data.mapY <= 17 &&
+             data.storyChapter is int && data.storyChapter >= 1 && data.storyChapter <= 5 &&
+             data.soloPartyMode is bool &&
+             data.equippedWeaponId is string && data.equippedWeaponId.size() <= 64 &&
+             data.equippedArmorId is string && data.equippedArmorId.size() <= 64 &&
+             data.equippedAccessoryId is string && data.equippedAccessoryId.size() <= 64 &&
+             isStringListBounded(data.unlockedJobs, 15) &&
+             data.jobLevels is map && data.jobLevels.size() <= 20 &&
+             data.skillRanks is map && data.skillRanks.size() <= 60 &&
+             isStringListBounded(data.equippedSkillIds, 6) &&
+             data.inventory is map && data.inventory.size() <= 120 &&
+             data.gearTiers is map && data.gearTiers.size() <= 60 &&
+             data.gearElements is map && data.gearElements.size() <= 60 &&
+             isStringListBounded(data.activeQuests, 20) &&
+             isStringListBounded(data.completedQuests, 30) &&
+             data.questProgress is map && data.questProgress.size() <= 40 &&
+             data.weather is string && data.weather.size() >= 1 && data.weather.size() <= 24;
+    }
+
+    function isValidPartyRoom(data) {
+      return data.hostId is string && data.hostId.size() >= 1 && data.hostId.size() <= 128 &&
+             data.roomCode is string && data.roomCode.size() >= 3 && data.roomCode.size() <= 12 &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 40 &&
+             data.status in ['LOBBY', 'BATTLE', 'CLOSED'] &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 4 &&
+             data.memberUids[0] is string &&
+             data.members is map && data.members.size() >= 1 && data.members.size() <= 4 &&
+             data.bossId is string && data.bossId.size() >= 1 && data.bossId.size() <= 40 &&
+             data.bossName is string && data.bossName.size() >= 1 && data.bossName.size() <= 40 &&
+             data.bossHp is int && data.bossHp >= 0 &&
+             data.bossMaxHp is int && data.bossMaxHp >= 1 &&
+             data.weather is string && data.weather.size() >= 1 && data.weather.size() <= 24 &&
+             data.turnCount is int && data.turnCount >= 0 &&
+             data.lastEvent is string && data.lastEvent.size() <= 180;
+    }
+
+    match /users/{userId} {
+      allow get, list: if isSignedIn() && request.auth.uid == userId;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'heroName', 'jobId', 'level', 'xp', 'gil',
+                         'statPoints', 'skillPoints', 'strStat', 'agiStat', 'vitStat', 'intStat', 'sprStat',
+                         'currentHp', 'currentMp', 'mapX', 'mapY', 'storyChapter', 'soloPartyMode',
+                         'equippedWeaponId', 'equippedArmorId', 'equippedAccessoryId',
+                         'unlockedJobs', 'jobLevels', 'skillRanks', 'equippedSkillIds',
+                         'inventory', 'gearTiers', 'gearElements',
+                         'activeQuests', 'completedQuests', 'questProgress', 'weather',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'heroName', 'jobId', 'level', 'xp', 'gil',
+                         'statPoints', 'skillPoints', 'strStat', 'agiStat', 'vitStat', 'intStat', 'sprStat',
+                         'currentHp', 'currentMp', 'mapX', 'mapY', 'storyChapter', 'soloPartyMode',
+                         'equippedWeaponId', 'equippedArmorId', 'equippedAccessoryId',
+                         'unlockedJobs', 'jobLevels', 'skillRanks', 'equippedSkillIds',
+                         'inventory', 'gearTiers', 'gearElements',
+                         'activeQuests', 'completedQuests', 'questProgress', 'weather',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidHeroSave(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       isValidHeroSave(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'heroName', 'jobId', 'level', 'xp', 'gil',
+                         'statPoints', 'skillPoints', 'strStat', 'agiStat', 'vitStat', 'intStat', 'sprStat',
+                         'currentHp', 'currentMp', 'mapX', 'mapY', 'storyChapter', 'soloPartyMode',
+                         'equippedWeaponId', 'equippedArmorId', 'equippedAccessoryId',
+                         'unlockedJobs', 'jobLevels', 'skillRanks', 'equippedSkillIds',
+                         'inventory', 'gearTiers', 'gearElements',
+                         'activeQuests', 'completedQuests', 'questProgress', 'weather',
+                         'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    match /parties/{partyId} {
+      allow get: if isSignedIn() && isValidId(partyId);
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+      allow create: if isSignedIn() &&
+                       isValidId(partyId) &&
+                       incoming().hostId == request.auth.uid &&
+                       incoming().roomCode == partyId &&
+                       incoming().status == 'LOBBY' &&
+                       incoming().memberUids.size() == 1 &&
+                       request.auth.uid in incoming().memberUids &&
+                       incoming().keys().hasAll([
+                         'hostId', 'roomCode', 'title', 'status', 'memberUids', 'members',
+                         'bossId', 'bossName', 'bossHp', 'bossMaxHp', 'weather', 'turnCount', 'lastEvent',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'hostId', 'roomCode', 'title', 'status', 'memberUids', 'members',
+                         'bossId', 'bossName', 'bossHp', 'bossMaxHp', 'weather', 'turnCount', 'lastEvent',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidPartyRoom(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(partyId) &&
+                       isValidPartyRoom(incoming()) &&
+                       existing().status != 'CLOSED' &&
+                       incoming().hostId == existing().hostId &&
+                       incoming().roomCode == existing().roomCode &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       (
+                         // Action 1: Join lobby
+                         (
+                           !(request.auth.uid in existing().memberUids) &&
+                           existing().status == 'LOBBY' &&
+                           existing().memberUids.size() < 4 &&
+                           request.auth.uid in incoming().memberUids &&
+                           incoming().memberUids.hasAll(existing().memberUids) &&
+                           incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'members', 'lastEvent', 'updatedAt'])
+                         ) ||
+                         // Action 2: Leave lobby (non-host)
+                         (
+                           (request.auth.uid in existing().memberUids) &&
+                           request.auth.uid != existing().hostId &&
+                           !(request.auth.uid in incoming().memberUids) &&
+                           existing().memberUids.hasAll(incoming().memberUids) &&
+                           incoming().memberUids.size() == existing().memberUids.size() - 1 &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'members', 'lastEvent', 'updatedAt'])
+                         ) ||
+                         // Action 3: Host controls (start/reset battle, select boss/weather, close room)
+                         (
+                           request.auth.uid == existing().hostId &&
+                           incoming().memberUids == existing().memberUids &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'status', 'bossId', 'bossName', 'bossHp', 'bossMaxHp',
+                             'weather', 'turnCount', 'lastEvent', 'members', 'updatedAt'
+                           ])
+                         ) ||
+                         // Action 4: Member co-op ready / battle turn action
+                         (
+                           (request.auth.uid in existing().memberUids) &&
+                           incoming().memberUids == existing().memberUids &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'members', 'bossHp', 'turnCount', 'lastEvent', 'status', 'updatedAt'
+                           ])
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidId(partyId) && existing().hostId == request.auth.uid;
+    }
+  }
+}

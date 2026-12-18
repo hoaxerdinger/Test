@@ -72,7 +72,8 @@ fun BattleVfxOverlay(
     event: BattleActionEvent,
     progress: Float,
     animFrame: Int,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    targetPosition: Offset? = null
 ) {
     if (progress <= 0f || progress >= 1f || event.kind == BattleActionKind.NONE) return
 
@@ -94,7 +95,7 @@ fun BattleVfxOverlay(
                 BattleActionKind.SUMMON,
                 BattleActionKind.LIMIT_BREAK
             )
-            val focus = if (targetIsEnemies) leftCenter else rightCenter
+            val focus = targetPosition ?: if (targetIsEnemies) leftCenter else rightCenter
             val origin = if (targetIsEnemies) rightCenter else leftCenter
             val elemColor = elementVfxColor(event.element)
 

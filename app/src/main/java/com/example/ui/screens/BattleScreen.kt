@@ -45,12 +45,17 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.example.data.GameCatalog
 import com.example.model.ElementType
 import com.example.model.HeroSave
@@ -67,6 +72,7 @@ import com.example.viewmodel.BattleState
 import com.example.viewmodel.BattleUnit
 import kotlinx.coroutines.delay
 import kotlin.math.PI
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private enum class BattleMenuPage {
@@ -132,7 +138,7 @@ fun BattleScreen(
         entryProgress.animateTo(1f, animationSpec = tween(620, easing = FastOutSlowInEasing))
     }
 
-    // Multi-keyframe Action Director choreography controller with 70ms Impact Hitstop
+    // Multi-keyframe Action Director choreography controller with Impact Hitstop
     val actionProgress = remember { Animatable(1f) }
     var hitstopActive by remember { mutableStateOf(false) }
     LaunchedEffect(battle.lastAction?.id) {
@@ -141,6 +147,7 @@ fun BattleScreen(
             val totalMs = when (ev.kind) {
                 BattleActionKind.SUMMON -> 1360
                 BattleActionKind.LIMIT_BREAK -> 1260
+                BattleActionKind.ATTACK -> 1150
                 BattleActionKind.BOSS_PHASE_SHIFT -> 1060
                 BattleActionKind.MAGIC_OFFENSE, BattleActionKind.ENEMY_SPECIAL -> 880
                 else -> 760
@@ -152,11 +159,12 @@ fun BattleScreen(
 
             actionProgress.snapTo(0f)
             if (needsHitstop) {
-                actionProgress.animateTo(0.42f, animationSpec = tween((totalMs * 0.38f).toInt(), easing = LinearEasing))
+                val impactStop = if (ev.kind == BattleActionKind.ATTACK) 0.54f else 0.42f
+                actionProgress.animateTo(impactStop, animationSpec = tween((totalMs * (impactStop - 0.04f)).toInt(), easing = LinearEasing))
                 hitstopActive = true
                 delay(70L)
                 hitstopActive = false
-                actionProgress.animateTo(1f, animationSpec = tween((totalMs * 0.54f).toInt(), easing = LinearEasing))
+                actionProgress.animateTo(1f, animationSpec = tween((totalMs * (1f - impactStop - 0.04f)).toInt(), easing = LinearEasing))
             } else {
                 actionProgress.animateTo(1f, animationSpec = tween(totalMs, easing = LinearEasing))
             }
@@ -166,6 +174,7 @@ fun BattleScreen(
     val actProg = actionProgress.value
     val activeAction = battle.lastAction
     val isActing = activeAction != null && actProg < 1f
+    val isBasicAttack = activeAction?.kind == BattleActionKind.ATTACK
 
     // Action Director Camera Dolly Zoom, Pan & Impact Recoil Shake
     val targetZoom = when {
@@ -185,16 +194,22 @@ fun BattleScreen(
     val camZoom by animateFloatAsState(targetZoom, tween(210), label = "cam_zoom")
     val camPan by animateFloatAsState(targetPan, tween(210), label = "cam_pan")
 
-    val shouldShake = isActing && (hitstopActive || (actProg in 0.28f..0.76f && (
-        activeAction?.isCritical == true ||
-            activeAction?.weaponStyle == WeaponStyle.HEAVY ||
-            activeAction?.kind == BattleActionKind.LIMIT_BREAK ||
-            activeAction?.kind == BattleActionKind.SUMMON ||
-            activeAction?.kind == BattleActionKind.BOSS_PHASE_SHIFT ||
-            activeAction?.kind == BattleActionKind.ENEMY_SPECIAL
-        )))
-    val shakeX = if (shouldShake) sin(actProg * 62f) * 11f else 0f
-    val shakeY = if (shouldShake) sin(actProg * 46f + 1.1f) * 6f else 0f
+    val shouldShake = isActing && (
+        hitstopActive ||
+            (isBasicAttack && actProg in 0.50f..0.68f) ||
+            (actProg in 0.28f..0.76f && (
+                activeAction?.isCritical == true ||
+                    activeAction?.weaponStyle == WeaponStyle.HEAVY ||
+                    activeAction?.kind == BattleActionKind.LIMIT_BREAK ||
+                    activeAction?.kind == BattleActionKind.SUMMON ||
+                    activeAction?.kind == BattleActionKind.BOSS_PHASE_SHIFT ||
+                    activeAction?.kind == BattleActionKind.ENEMY_SPECIAL
+                ))
+        )
+    val shakeAmpX = if (isBasicAttack && activeAction?.isCritical != true) 7f else 11f
+    val shakeAmpY = if (isBasicAttack && activeAction?.isCritical != true) 4f else 6f
+    val shakeX = if (shouldShake) sin(actProg * 62f) * shakeAmpX else 0f
+    val shakeY = if (shouldShake) sin(actProg * 46f + 1.1f) * shakeAmpY else 0f
 
     val isCinemaSequence = isActing && (
         activeAction?.kind == BattleActionKind.SUMMON ||
@@ -222,6 +237,14 @@ fun BattleScreen(
 
     val activeHero = battle.party.getOrNull(battle.activeHeroIndex)?.takeIf { it.hp > 0 }
 
+    var arenaCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val enemySlotCenters = remember { mutableStateMapOf<String, Offset>() }
+    val heroSlotCenters = remember { mutableStateMapOf<String, Offset>() }
+    val targetEnemyObj = activeAction?.targetEnemyIndex?.let { battle.enemies.getOrNull(it) }
+        ?: battle.enemies.getOrNull(battle.selectedEnemyIndex)
+    val targetEnemyCenter = targetEnemyObj?.let { enemySlotCenters[it.instanceId] }
+    val density = LocalDensity.current
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -234,6 +257,7 @@ fun BattleScreen(
                 .fillMaxWidth()
                 .weight(1f)
                 .clipToBoundsCompat()
+                .onGloballyPositioned { arenaCoords = it }
                 .graphicsLayer {
                     scaleX = camZoom
                     scaleY = camZoom
@@ -325,13 +349,14 @@ fun BattleScreen(
                     battle.enemies.forEachIndexed { idx, enemy ->
                         val isTarget = idx == battle.selectedEnemyIndex && enemy.hp > 0
                         val popup = battle.popups.lastOrNull { it.targetId == enemy.instanceId }
+                        val hurtWindow = if (isBasicAttack) 0.48f..0.76f else 0.30f..0.78f
                         val isHurt = isActing &&
                             activeAction?.kind in setOf(
                                 BattleActionKind.ATTACK, BattleActionKind.SKILL_OFFENSE,
                                 BattleActionKind.MAGIC_OFFENSE, BattleActionKind.LIMIT_BREAK, BattleActionKind.SUMMON
                             ) &&
                             (activeAction?.targetAllEnemies == true || activeAction?.targetEnemyIndex == idx) &&
-                            actProg in 0.30f..0.78f
+                            actProg in hurtWindow
                         val isAttacking = isActing &&
                             (activeAction?.kind == BattleActionKind.ENEMY_ATTACK || activeAction?.kind == BattleActionKind.ENEMY_SPECIAL) &&
                             activeAction.actorUid == enemy.instanceId
@@ -344,41 +369,57 @@ fun BattleScreen(
                         Box(
                             modifier = Modifier
                                 .padding(start = staggerX)
-                                .offset(x = hitRecoilX + attackLungeX)
-                                .minimumInteractiveComponentSize()
-                                .clickable(enabled = enemy.hp > 0) { onSelectEnemy(idx) },
-                            contentAlignment = Alignment.Center
+                                .onGloballyPositioned { coords ->
+                                    val ac = arenaCoords
+                                    if (ac != null && ac.isAttached && coords.isAttached) {
+                                        enemySlotCenters[enemy.instanceId] = ac.localPositionOf(
+                                            coords,
+                                            Offset(coords.size.width * 0.5f, coords.size.height * 0.56f)
+                                        )
+                                    }
+                                }
                         ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                if (popup != null) {
-                                    OutlinedPixelPopup(
-                                        text = popup.text,
-                                        callout = popup.callout,
-                                        color = if (popup.isCrit) RoyalGold else Color.White,
-                                        riseProgress = if (isActing) actProg else 1f
-                                    )
-                                }
-                                if (enemy.hp > 0) {
-                                    EnemyOverheadHud(enemy = enemy, isSelected = isTarget)
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    if (isTarget) {
-                                        val bob = if (frame == 1) 4.dp else 0.dp
-                                        PixelPointerCursor(size = 18.dp, modifier = Modifier.offset(x = bob))
-                                        Spacer(Modifier.width(3.dp))
+                            Box(
+                                modifier = Modifier
+                                    .offset(x = hitRecoilX + attackLungeX)
+                                    .minimumInteractiveComponentSize()
+                                    .clickable(enabled = enemy.hp > 0) { onSelectEnemy(idx) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    val showPopupNow = popup != null && (!isActing || !isBasicAttack || actProg >= 0.50f)
+                                    if (showPopupNow && popup != null) {
+                                        OutlinedPixelPopup(
+                                            text = popup.text,
+                                            callout = popup.callout,
+                                            color = if (popup.isCrit) RoyalGold else Color.White,
+                                            riseProgress = if (isActing && isBasicAttack) {
+                                                ((actProg - 0.50f) / 0.50f).coerceIn(0f, 1f)
+                                            } else if (isActing) actProg else 1f
+                                        )
                                     }
                                     if (enemy.hp > 0) {
-                                        PixelEnemySprite(
-                                            enemyId = enemy.template.id,
-                                            colorHex = enemy.template.spriteColorHex,
-                                            frame = frame,
-                                            phase = enemy.phase,
-                                            isHurt = isHurt,
-                                            isAttacking = isAttacking,
-                                            actionProgress = if (isAttacking) actProg else 0f,
-                                            ambientTint = dynamicSpriteRimTint,
-                                            size = if (enemy.template.isBoss) 122.dp else 82.dp
-                                        )
+                                        EnemyOverheadHud(enemy = enemy, isSelected = isTarget)
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (isTarget) {
+                                            val bob = if (frame == 1) 4.dp else 0.dp
+                                            PixelPointerCursor(size = 18.dp, modifier = Modifier.offset(x = bob))
+                                            Spacer(Modifier.width(3.dp))
+                                        }
+                                        if (enemy.hp > 0) {
+                                            PixelEnemySprite(
+                                                enemyId = enemy.template.id,
+                                                colorHex = enemy.template.spriteColorHex,
+                                                frame = frame,
+                                                phase = enemy.phase,
+                                                isHurt = isHurt,
+                                                isAttacking = isAttacking,
+                                                actionProgress = if (isAttacking) actProg else 0f,
+                                                ambientTint = dynamicSpriteRimTint,
+                                                size = if (enemy.template.isBoss) 122.dp else 82.dp
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -386,7 +427,7 @@ fun BattleScreen(
                     }
                 }
 
-                // RIGHT: Staggered 4-Hero Party with Full Arena Melee Dash, Articulated Weapons & Rim Lighting
+                // RIGHT: Staggered 4-Hero Party with Coordinate-Aware Arena Dash & Multi-Frame Animation
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -411,17 +452,42 @@ fun BattleScreen(
                             activeAction?.weaponStyle != WeaponStyle.RANGED &&
                             activeAction?.weaponStyle != WeaponStyle.STAFF
 
-                        val actionLunge: Dp = if (isActorAnimating && activeAction?.kind != BattleActionKind.DEFEND) {
-                            val lungeAmt = when {
-                                actProg < 0.24f -> actProg / 0.24f
-                                actProg < 0.72f -> 1f
-                                else -> (1f - (actProg - 0.72f) / 0.28f).coerceAtLeast(0f)
+                        val lungeCurve = if (isActorAnimating && activeAction?.kind != BattleActionKind.DEFEND) {
+                            if (activeAction?.kind == BattleActionKind.ATTACK) {
+                                when {
+                                    actProg < 0.24f -> 0f
+                                    actProg < 0.42f -> FastOutSlowInEasing.transform(((actProg - 0.24f) / 0.18f).coerceIn(0f, 1f))
+                                    actProg < 0.74f -> 1f
+                                    actProg < 0.92f -> 1f - FastOutSlowInEasing.transform(((actProg - 0.74f) / 0.18f).coerceIn(0f, 1f))
+                                    else -> 0f
+                                }
+                            } else {
+                                when {
+                                    actProg < 0.24f -> actProg / 0.24f
+                                    actProg < 0.72f -> 1f
+                                    else -> (1f - (actProg - 0.72f) / 0.28f).coerceAtLeast(0f)
+                                }
                             }
-                            val dashDistance = if (isMeleeDash) -90f else -32f
-                            (dashDistance * lungeAmt).dp
+                        } else 0f
+
+                        val heroOrigin = heroSlotCenters[unit.uid]
+                        val stopStandOffPx = with(density) { (if (targetEnemyObj?.template?.isBoss == true) 74.dp else 54.dp).toPx() }
+                        val activeStepPx = with(density) { activeStepForward.toPx() }
+                        val actionOffsetPx = if (isActorAnimating && activeAction?.kind != BattleActionKind.DEFEND) {
+                            if (isMeleeDash && heroOrigin != null && targetEnemyCenter != null) {
+                                val targetX = (targetEnemyCenter.x + stopStandOffPx - heroOrigin.x - activeStepPx).coerceAtMost(0f)
+                                val targetY = targetEnemyCenter.y - heroOrigin.y
+                                IntOffset((targetX * lungeCurve).roundToInt(), (targetY * lungeCurve).roundToInt())
+                            } else {
+                                val fallbackPx = with(density) { (if (isMeleeDash) -140.dp else -32.dp).toPx() }
+                                IntOffset((fallbackPx * lungeCurve).roundToInt(), 0)
+                            }
                         } else if (isHurt) {
-                            (8f + sin(actProg * 48f) * 6f).dp
-                        } else 0.dp
+                            val recoilPx = with(density) { (8f + sin(actProg * 48f) * 6f).dp.toPx() }
+                            IntOffset(recoilPx.roundToInt(), 0)
+                        } else {
+                            IntOffset.Zero
+                        }
 
                         val heroPose = resolveHeroBattlePose(
                             hp = unit.hp,
@@ -434,34 +500,73 @@ fun BattleScreen(
                             actProg = actProg,
                             idleTick = animTick.toInt()
                         )
+                        val heroAnimState = when {
+                            unit.hp <= 0 -> CharacterAnimationState.DEFEAT
+                            battle.outcome == BattleOutcome.VICTORY -> CharacterAnimationState.VICTORY
+                            isActorAnimating -> when (activeAction?.kind) {
+                                BattleActionKind.ATTACK -> CharacterAnimationState.ATTACK
+                                BattleActionKind.SKILL_OFFENSE -> CharacterAnimationState.SKILL
+                                BattleActionKind.MAGIC_OFFENSE,
+                                BattleActionKind.SKILL_HEAL,
+                                BattleActionKind.SKILL_BUFF,
+                                BattleActionKind.ITEM,
+                                BattleActionKind.SUMMON,
+                                BattleActionKind.LIMIT_BREAK -> CharacterAnimationState.CAST
+                                BattleActionKind.DEFEND -> CharacterAnimationState.DEFEND
+                                else -> null
+                            }
+                            isHurt -> CharacterAnimationState.DAMAGE
+                            unit.defending -> CharacterAnimationState.DEFEND
+                            else -> null
+                        }
 
                         Box(
                             modifier = Modifier
                                 .padding(end = diagonalStep)
-                                .offset(x = activeStepForward + actionLunge)
-                                .minimumInteractiveComponentSize()
-                                .clickable { onSelectAlly(idx) },
-                            contentAlignment = Alignment.Center
+                                .zIndex(if (isActorAnimating) 10f else 0f)
+                                .onGloballyPositioned { coords ->
+                                    val ac = arenaCoords
+                                    if (ac != null && ac.isAttached && coords.isAttached) {
+                                        heroSlotCenters[unit.uid] = ac.localPositionOf(
+                                            coords,
+                                            Offset(coords.size.width * 0.5f, coords.size.height * 0.5f)
+                                        )
+                                    }
+                                }
                         ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                if (popup != null) {
-                                    OutlinedPixelPopup(
-                                        text = popup.text,
-                                        callout = popup.callout,
-                                        color = if (popup.isHeal) Color(0xFF4ADE80) else Color(0xFFFCA5A5),
-                                        riseProgress = if (isActing) actProg else 1f
+                            Box(
+                                modifier = Modifier
+                                    .offset {
+                                        IntOffset(
+                                            x = activeStepPx.roundToInt() + actionOffsetPx.x,
+                                            y = actionOffsetPx.y
+                                        )
+                                    }
+                                    .minimumInteractiveComponentSize()
+                                    .clickable { onSelectAlly(idx) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    if (popup != null) {
+                                        OutlinedPixelPopup(
+                                            text = popup.text,
+                                            callout = popup.callout,
+                                            color = if (popup.isHeal) Color(0xFF4ADE80) else Color(0xFFFCA5A5),
+                                            riseProgress = if (isActing) actProg else 1f
+                                        )
+                                    }
+                                    PixelHeroSprite(
+                                        jobId = unit.jobId,
+                                        frame = frame,
+                                        facingLeft = true,
+                                        size = if (unit.isPlayerHero) 84.dp else 72.dp,
+                                        pose = heroPose,
+                                        isHurt = isHurt,
+                                        actionProgress = if (isActorAnimating) actProg else null,
+                                        ambientTint = dynamicSpriteRimTint,
+                                        animationState = heroAnimState
                                     )
                                 }
-                                PixelHeroSprite(
-                                    jobId = unit.jobId,
-                                    frame = frame,
-                                    facingLeft = true,
-                                    size = if (unit.isPlayerHero) 72.dp else 64.dp,
-                                    pose = heroPose,
-                                    isHurt = isHurt,
-                                    actionProgress = if (isActorAnimating) actProg else 0f,
-                                    ambientTint = dynamicSpriteRimTint
-                                )
                             }
                         }
                     }
@@ -470,12 +575,25 @@ fun BattleScreen(
 
             // 2-Stage Shader Magic, Weapon Ribbon & Summon VFX Layer
             if (isActing && activeAction != null) {
-                BattleVfxOverlay(
-                    event = activeAction,
-                    progress = ((actProg - 0.12f) / 0.80f).coerceIn(0f, 1f),
-                    animFrame = frame,
-                    modifier = Modifier.fillMaxSize()
-                )
+                val showAttackVfx = activeAction.kind != BattleActionKind.ATTACK || actProg in 0.45f..0.79f
+                val vfxProgress = if (activeAction.kind == BattleActionKind.ATTACK) {
+                    ((actProg - 0.45f) / 0.34f).coerceIn(0f, 1f)
+                } else {
+                    ((actProg - 0.12f) / 0.80f).coerceIn(0f, 1f)
+                }
+                if (showAttackVfx) {
+                    BattleVfxOverlay(
+                        event = activeAction,
+                        progress = vfxProgress,
+                        animFrame = frame,
+                        targetPosition = if (activeAction.kind in setOf(
+                                BattleActionKind.ATTACK, BattleActionKind.SKILL_OFFENSE,
+                                BattleActionKind.MAGIC_OFFENSE, BattleActionKind.LIMIT_BREAK
+                            )
+                        ) targetEnemyCenter else null,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
 
             // Sliding 16:9 Cinema Letterbox Bars for Summons, Limit Breaks & Phase II

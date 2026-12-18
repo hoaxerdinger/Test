@@ -408,7 +408,7 @@ class CrystalViewModel(
         if (current.outcome != BattleOutcome.ONGOING || current.activeHeroIndex < 0) return
         val next = BattleEngine.applyHeroBasicAttack(current, hero)
         next.lastAction?.let { playEventAudio(it) }
-        choreographyLockUntilMs = System.currentTimeMillis() + 820L
+        choreographyLockUntilMs = System.currentTimeMillis() + 1200L
         handleBattleTransition(next, hero)
     }
 

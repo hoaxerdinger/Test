@@ -13,16 +13,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.withSaveLayer
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -166,6 +169,7 @@ fun PixelEnemySprite(
     }
 
     val enemyBitmap = ImageBitmap.imageResource(id = monsterResId)
+    val saveLayerPaint = remember { Paint() }
 
     Canvas(modifier = modifier.size(size)) {
         val w = this.size.width
@@ -207,23 +211,28 @@ fun PixelEnemySprite(
             val totalTilt = attackTilt + hurtTilt
             if (totalTilt != 0f) rotate(degrees = totalTilt, pivot = Offset(w * 0.5f, h * 0.76f))
         }) {
-            drawImage(
-                image = enemyBitmap,
-                dstOffset = IntOffset.Zero,
-                dstSize = IntSize(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1)),
-                alpha = if (isHurt) 0.65f else 1f,
-                filterQuality = FilterQuality.High
-            )
-
-            if (isHurt) {
+            drawContext.canvas.withSaveLayer(Rect(0f, 0f, w, h), saveLayerPaint) {
                 drawImage(
                     image = enemyBitmap,
                     dstOffset = IntOffset.Zero,
                     dstSize = IntSize(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1)),
-                    alpha = 0.85f,
-                    colorFilter = ColorFilter.tint(Color.White, BlendMode.SrcAtop),
+                    alpha = if (isHurt) 0.85f else 1f,
+                    colorFilter = if (ambientTint != null && ambientTint != Color.Transparent) {
+                        ColorFilter.tint(ambientTint, BlendMode.Modulate)
+                    } else null,
                     filterQuality = FilterQuality.High
                 )
+
+                if (isHurt) {
+                    drawImage(
+                        image = enemyBitmap,
+                        dstOffset = IntOffset.Zero,
+                        dstSize = IntSize(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1)),
+                        alpha = 0.86f,
+                        colorFilter = ColorFilter.tint(Color.White, BlendMode.SrcAtop),
+                        filterQuality = FilterQuality.High
+                    )
+                }
             }
         }
 
@@ -235,7 +244,7 @@ fun PixelEnemySprite(
                 val rx = w * 0.5f + cos(angle) * w * 0.44f
                 val ry = h * 0.46f + sin(angle) * h * 0.24f
                 drawCircle(accent.coreColor, radius = 4.2f, center = Offset(rx, ry), blendMode = BlendMode.Plus)
-                drawRect(accent.coreBright, Offset(rx - 2f, ry - 2f), Size(4f, 4f))
+                drawCircle(accent.coreBright, radius = 2.0f, center = Offset(rx, ry), blendMode = BlendMode.Plus)
             }
         }
     }

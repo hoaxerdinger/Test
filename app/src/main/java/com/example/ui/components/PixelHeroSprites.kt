@@ -19,24 +19,31 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.withSaveLayer
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import com.example.R
 import com.example.model.WeaponStyle
 import kotlin.math.PI
@@ -58,6 +65,259 @@ enum class SpritePose {
     VICTORY_B,
     LIMIT_BREAK,
     DEFEATED
+}
+
+enum class CharacterAnimationState {
+    IDLE,
+    BATTLE_READY,
+    WALK,
+    RUN,
+    ATTACK,
+    HEAVY_ATTACK,
+    SKILL,
+    CAST,
+    DAMAGE,
+    DODGE,
+    DEFEND,
+    VICTORY,
+    DEFEAT,
+    SUMMON
+}
+
+data class SpriteAnimationFrame(
+    val resId: Int,
+    val weight: Float = 1f
+)
+
+data class SpriteAnimationSpec(
+    val id: String,
+    val frames: List<SpriteAnimationFrame>,
+    val frameDurationMs: Int = 80,
+    val loop: Boolean = false,
+    val playbackSpeed: Float = 1f,
+    val onComplete: (() -> Unit)? = null
+) {
+    val totalWeight: Float = frames.sumOf { it.weight.toDouble() }.toFloat().coerceAtLeast(1f)
+    val totalDurationMs: Int = ((frames.size * frameDurationMs) / playbackSpeed.coerceAtLeast(0.1f)).roundToInt()
+
+    fun resolveFrameIndex(normalizedProgress: Float): Int {
+        if (frames.isEmpty()) return 0
+        val p = normalizedProgress.coerceIn(0f, 1f)
+        val targetWeight = p * totalWeight
+        var acc = 0f
+        for (i in frames.indices) {
+            acc += frames[i].weight
+            if (targetWeight <= acc || i == frames.lastIndex) return i
+        }
+        return frames.lastIndex
+    }
+}
+
+data class CharacterAnimationConfig(
+    val jobId: String,
+    val animations: Map<CharacterAnimationState, SpriteAnimationSpec>
+)
+
+object CharacterAnimationRegistry {
+    private val onionKnightAttackSpec = SpriteAnimationSpec(
+        id = "onion_knight_sword_attack",
+        frames = listOf(
+            SpriteAnimationFrame(R.drawable.hero_onion_knight_idle, weight = 0.6f),    // 1. Neutral stance
+            SpriteAnimationFrame(R.drawable.hero_onion_knight_atk_02, weight = 0.6f),  // 2. Weight shift & pivot left
+            SpriteAnimationFrame(R.drawable.hero_onion_knight_atk_03, weight = 0.6f),  // 3. Attack anticipation crouch
+            SpriteAnimationFrame(R.drawable.hero_onion_knight_atk_04, weight = 0.6f),  // 4. Sword raising overhead
+            SpriteAnimationFrame(R.drawable.hero_onion_knight_atk_05, weight = 0.7f),  // 5. Peak sword windup coil
+            SpriteAnimationFrame(R.drawable.hero_onion_knight_atk_06, weight = 2.0f),  // 6. Forward dash sprint to enemy
+            SpriteAnimationFrame(R.drawable.hero_onion_knight_atk_07, weight = 0.8f),  // 7. Initial sword swing lunge
+            SpriteAnimationFrame(R.drawable.hero_onion_knight_atk_08, weight = 0.8f),  // 8. Mid-swing cleave
+            SpriteAnimationFrame(R.drawable.hero_onion_knight_atk_09, weight = 1.0f),  // 9. Full sword extension & impact
+            SpriteAnimationFrame(R.drawable.hero_onion_knight_atk_10, weight = 0.9f),  // 10. Follow-through cleave
+            SpriteAnimationFrame(R.drawable.hero_onion_knight_atk_11, weight = 0.9f),  // 11. Recovery parry guard
+            SpriteAnimationFrame(R.drawable.hero_onion_knight_atk_12, weight = 1.7f),  // 12. Return backstep leap
+            SpriteAnimationFrame(R.drawable.hero_onion_knight_atk_13, weight = 0.8f),  // 13. Landing settle
+            SpriteAnimationFrame(R.drawable.hero_onion_knight_idle, weight = 0.6f)     // 14. Final battle stance
+        ),
+        frameDurationMs = 82,
+        loop = false,
+        playbackSpeed = 1f
+    )
+
+    private val warriorAttackSpec = SpriteAnimationSpec(
+        id = "warrior_greatsword_attack",
+        frames = listOf(
+            SpriteAnimationFrame(R.drawable.hero_warrior_idle, weight = 0.6f),    // 1. Neutral stance
+            SpriteAnimationFrame(R.drawable.hero_warrior_atk_02, weight = 0.6f),  // 2. Weight shift & pivot left
+            SpriteAnimationFrame(R.drawable.hero_warrior_atk_03, weight = 0.6f),  // 3. Crouched anticipation lunge
+            SpriteAnimationFrame(R.drawable.hero_warrior_atk_04, weight = 0.6f),  // 4. Overhead greatsword raise
+            SpriteAnimationFrame(R.drawable.hero_warrior_atk_05, weight = 0.7f),  // 5. Peak shoulder windup
+            SpriteAnimationFrame(R.drawable.hero_warrior_atk_06, weight = 2.0f),  // 6. Forward dash sprint to enemy
+            SpriteAnimationFrame(R.drawable.hero_warrior_atk_07, weight = 0.8f),  // 7. Braking lunge shoulder cock
+            SpriteAnimationFrame(R.drawable.hero_warrior_atk_08, weight = 0.8f),  // 8. Mid-swing torso drive
+            SpriteAnimationFrame(R.drawable.hero_warrior_atk_09, weight = 1.0f),  // 9. Full horizontal greatsword impact
+            SpriteAnimationFrame(R.drawable.hero_warrior_atk_10, weight = 0.9f),  // 10. Heavy cleave follow-through
+            SpriteAnimationFrame(R.drawable.hero_warrior_atk_11, weight = 0.9f),  // 11. Recovery parry guard
+            SpriteAnimationFrame(R.drawable.hero_warrior_atk_12, weight = 1.7f),  // 12. Return backstep leap
+            SpriteAnimationFrame(R.drawable.hero_warrior_atk_13, weight = 0.8f),  // 13. Landing shock-absorb settle
+            SpriteAnimationFrame(R.drawable.hero_warrior_idle, weight = 0.6f)     // 14. Final battle stance
+        ),
+        frameDurationMs = 82,
+        loop = false,
+        playbackSpeed = 1f
+    )
+
+    private val whiteMageAttackSpec = SpriteAnimationSpec(
+        id = "white_mage_staff_attack",
+        frames = listOf(
+            SpriteAnimationFrame(R.drawable.hero_white_mage_idle, weight = 0.6f),    // 1. Neutral stance
+            SpriteAnimationFrame(R.drawable.hero_white_mage_atk_02, weight = 1.2f),  // 2. Ready pivot & shoulder windup
+            SpriteAnimationFrame(R.drawable.hero_white_mage_atk_03, weight = 1.4f),  // 3. Overhead swing start
+            SpriteAnimationFrame(R.drawable.hero_white_mage_atk_04, weight = 1.4f),  // 4. Full horizontal crystal impact
+            SpriteAnimationFrame(R.drawable.hero_white_mage_atk_05, weight = 1.2f),  // 5. Low follow-through sweep
+            SpriteAnimationFrame(R.drawable.hero_white_mage_atk_06, weight = 0.9f),  // 6. Braced recovery step back
+            SpriteAnimationFrame(R.drawable.hero_white_mage_atk_07, weight = 0.7f),  // 7. Gentle settle
+            SpriteAnimationFrame(R.drawable.hero_white_mage_idle, weight = 0.6f)     // 8. Final battle stance
+        ),
+        frameDurationMs = 138,
+        loop = false,
+        playbackSpeed = 1f
+    )
+
+    private val blackMageAttackSpec = SpriteAnimationSpec(
+        id = "black_mage_staff_attack",
+        frames = listOf(
+            SpriteAnimationFrame(R.drawable.hero_black_mage_idle, weight = 0.6f),    // 1. Neutral stance
+            SpriteAnimationFrame(R.drawable.hero_black_mage_atk_02, weight = 1.2f),  // 2. Ready coil across chest
+            SpriteAnimationFrame(R.drawable.hero_black_mage_atk_03, weight = 1.3f),  // 3. Orb flare buildup
+            SpriteAnimationFrame(R.drawable.hero_black_mage_atk_05, weight = 1.4f),  // 4. Downward staff slam impact
+            SpriteAnimationFrame(R.drawable.hero_black_mage_atk_06, weight = 1.3f),  // 5. Airborne backstep recoil
+            SpriteAnimationFrame(R.drawable.hero_black_mage_idle, weight = 0.7f)     // 6. Final battle stance
+        ),
+        frameDurationMs = 180,
+        loop = false,
+        playbackSpeed = 1f
+    )
+
+    private val onionKnightSkillSpec = SpriteAnimationSpec(
+        id = "onion_knight_skill_combo",
+        frames = listOf(
+            SpriteAnimationFrame(R.drawable.hero_onion_knight_idle, weight = 0.5f),
+            SpriteAnimationFrame(R.drawable.hero_onion_knight_cast, weight = 0.9f),
+            SpriteAnimationFrame(R.drawable.hero_onion_knight_atk_05, weight = 0.6f),
+            SpriteAnimationFrame(R.drawable.hero_onion_knight_atk_06, weight = 1.8f),
+            SpriteAnimationFrame(R.drawable.hero_onion_knight_atk_08, weight = 0.7f),
+            SpriteAnimationFrame(R.drawable.hero_onion_knight_atk_09, weight = 1.2f),
+            SpriteAnimationFrame(R.drawable.hero_onion_knight_atk_10, weight = 0.9f),
+            SpriteAnimationFrame(R.drawable.hero_onion_knight_atk_11, weight = 0.8f),
+            SpriteAnimationFrame(R.drawable.hero_onion_knight_atk_12, weight = 1.5f),
+            SpriteAnimationFrame(R.drawable.hero_onion_knight_atk_13, weight = 0.7f),
+            SpriteAnimationFrame(R.drawable.hero_onion_knight_idle, weight = 0.5f)
+        ),
+        frameDurationMs = 76,
+        loop = false,
+        playbackSpeed = 1f
+    )
+
+    private val warriorSkillSpec = SpriteAnimationSpec(
+        id = "warrior_skill_combo",
+        frames = listOf(
+            SpriteAnimationFrame(R.drawable.hero_warrior_idle, weight = 0.5f),
+            SpriteAnimationFrame(R.drawable.hero_warrior_atk_03, weight = 0.7f),
+            SpriteAnimationFrame(R.drawable.hero_warrior_atk_04, weight = 0.7f),
+            SpriteAnimationFrame(R.drawable.hero_warrior_atk_05, weight = 0.7f),
+            SpriteAnimationFrame(R.drawable.hero_warrior_atk_06, weight = 1.8f),
+            SpriteAnimationFrame(R.drawable.hero_warrior_atk_08, weight = 0.7f),
+            SpriteAnimationFrame(R.drawable.hero_warrior_atk_09, weight = 1.2f),
+            SpriteAnimationFrame(R.drawable.hero_warrior_atk_10, weight = 0.9f),
+            SpriteAnimationFrame(R.drawable.hero_warrior_atk_11, weight = 0.8f),
+            SpriteAnimationFrame(R.drawable.hero_warrior_atk_12, weight = 1.5f),
+            SpriteAnimationFrame(R.drawable.hero_warrior_atk_13, weight = 0.7f),
+            SpriteAnimationFrame(R.drawable.hero_warrior_idle, weight = 0.5f)
+        ),
+        frameDurationMs = 72,
+        loop = false,
+        playbackSpeed = 1f
+    )
+
+    private val configs: Map<String, CharacterAnimationConfig> = mapOf(
+        "onion_knight" to CharacterAnimationConfig(
+            jobId = "onion_knight",
+            animations = mapOf(
+                CharacterAnimationState.ATTACK to onionKnightAttackSpec,
+                CharacterAnimationState.SKILL to onionKnightSkillSpec
+            )
+        ),
+        "warrior" to CharacterAnimationConfig(
+            jobId = "warrior",
+            animations = mapOf(
+                CharacterAnimationState.ATTACK to warriorAttackSpec,
+                CharacterAnimationState.SKILL to warriorSkillSpec
+            )
+        ),
+        "white_mage" to CharacterAnimationConfig(
+            jobId = "white_mage",
+            animations = mapOf(
+                CharacterAnimationState.ATTACK to whiteMageAttackSpec
+            )
+        ),
+        "black_mage" to CharacterAnimationConfig(
+            jobId = "black_mage",
+            animations = mapOf(
+                CharacterAnimationState.ATTACK to blackMageAttackSpec
+            )
+        )
+    )
+
+    fun resolveSpec(jobId: String, state: CharacterAnimationState?): SpriteAnimationSpec? {
+        if (state == null) return null
+        return configs[jobId]?.animations?.get(state)
+    }
+}
+
+@Composable
+fun rememberFrameAnimationPlayer(
+    spec: SpriteAnimationSpec?,
+    progressOverride: Float? = null,
+    playbackSpeed: Float = 1f,
+    onComplete: (() -> Unit)? = null
+): Int {
+    if (spec == null || spec.frames.isEmpty()) return 0
+
+    if (progressOverride != null) {
+        val clamped = progressOverride.coerceIn(0f, 1f)
+        LaunchedEffect(spec.id, clamped >= 1f) {
+            if (clamped >= 1f) {
+                onComplete?.invoke()
+                spec.onComplete?.invoke()
+            }
+        }
+        return spec.resolveFrameIndex(clamped)
+    }
+
+    var localProgress by remember(spec.id) { mutableFloatStateOf(0f) }
+    LaunchedEffect(spec.id, spec.loop, playbackSpeed) {
+        val durationNs = (spec.totalDurationMs / playbackSpeed.coerceAtLeast(0.1f)).coerceAtLeast(16f) * 1_000_000f
+        var startNs = 0L
+        var completed = false
+        while (true) {
+            withFrameNanos { frameNs ->
+                if (startNs == 0L) startNs = frameNs
+                val elapsed = (frameNs - startNs).toFloat()
+                val raw = elapsed / durationNs
+                if (spec.loop) {
+                    localProgress = raw % 1f
+                } else {
+                    localProgress = raw.coerceIn(0f, 1f)
+                    if (localProgress >= 1f && !completed) {
+                        completed = true
+                        onComplete?.invoke()
+                        spec.onComplete?.invoke()
+                    }
+                }
+            }
+            if (!spec.loop && localProgress >= 1f) break
+        }
+    }
+    return spec.resolveFrameIndex(localProgress)
 }
 
 internal data class JobSpriteSheet(
@@ -130,9 +390,9 @@ private fun getHeroDrawableRes(jobId: String, pose: SpritePose): Int = when (job
 
 /**
  * Modern 2.5D Anime-Illustrated Battle Sprite for Core Party Heroes.
- * Renders genuine 32-bit transparent PNG assets with sub-pixel hardware acceleration,
- * dynamic organic idle breathing, soft elliptical ground drop shadow, golden casting aura,
- * motion attack afterimage, and white impact hit-flash silhouette.
+ * Renders genuine 32-bit transparent PNG assets and frame-by-frame sequences with
+ * true aspect-ratio preservation, organic idle breathing, soft ground drop shadow,
+ * isolated hit-flash silhouette, and zero artificial body-tilt when multi-frame animation is active.
  */
 @Composable
 private fun IllustratedHeroSprite(
@@ -143,11 +403,35 @@ private fun IllustratedHeroSprite(
     modifier: Modifier = Modifier,
     drawShadow: Boolean = true,
     isHurt: Boolean = false,
-    actionProgress: Float = 0f,
-    ambientTint: Color? = null
+    actionProgress: Float? = null,
+    ambientTint: Color? = null,
+    animationState: CharacterAnimationState? = null,
+    playbackSpeed: Float = 1f,
+    onAnimationComplete: (() -> Unit)? = null
 ) {
-    val resId = getHeroDrawableRes(jobId, resolvedPose)
-    val imageBitmap = ImageBitmap.imageResource(id = resId)
+    val activeSpec = remember(jobId, animationState) {
+        CharacterAnimationRegistry.resolveSpec(jobId, animationState)
+    }
+
+    val currentBitmap: ImageBitmap = if (activeSpec != null) {
+        val uniqueResIds = remember(activeSpec.id) {
+            activeSpec.frames.map { it.resId }.distinct()
+        }
+        val preloadedFrames = uniqueResIds.associateWith { resId ->
+            ImageBitmap.imageResource(id = resId)
+        }
+        val frameIndex = rememberFrameAnimationPlayer(
+            spec = activeSpec,
+            progressOverride = if (activeSpec.loop) null else actionProgress,
+            playbackSpeed = playbackSpeed,
+            onComplete = onAnimationComplete
+        )
+        val resId = activeSpec.frames.getOrNull(frameIndex)?.resId ?: getHeroDrawableRes(jobId, resolvedPose)
+        preloadedFrames[resId] ?: ImageBitmap.imageResource(id = resId)
+    } else {
+        val resId = getHeroDrawableRes(jobId, resolvedPose)
+        ImageBitmap.imageResource(id = resId)
+    }
 
     val infiniteTransition = rememberInfiniteTransition(label = "${jobId}_motion")
     val breathProgress by infiniteTransition.animateFloat(
@@ -156,10 +440,16 @@ private fun IllustratedHeroSprite(
         animationSpec = infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Restart),
         label = "${jobId}_breath"
     )
+    val saveLayerPaint = remember { Paint() }
 
     Canvas(modifier = modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height
+        val aspect = currentBitmap.width.toFloat() / currentBitmap.height.toFloat().coerceAtLeast(1f)
+        val drawH = h
+        val drawW = (h * aspect).coerceAtMost(w * 1.15f)
+        val dstOffset = IntOffset(((w - drawW) * 0.5f).roundToInt(), 0)
+        val dstSize = IntSize(drawW.roundToInt().coerceAtLeast(1), drawH.roundToInt().coerceAtLeast(1))
 
         // 1. Soft Elliptical Ground Drop Shadow
         if (drawShadow && resolvedPose != SpritePose.DEFEATED) {
@@ -167,10 +457,10 @@ private fun IllustratedHeroSprite(
                 brush = Brush.radialGradient(
                     colors = listOf(Color(0x88000000), Color(0x33000000), Color.Transparent),
                     center = Offset(w * 0.5f, h * 0.94f),
-                    radius = w * 0.40f
+                    radius = w * 0.36f
                 ),
-                topLeft = Offset(w * 0.12f, h * 0.90f),
-                size = Size(w * 0.76f, h * 0.08f)
+                topLeft = Offset(w * 0.14f, h * 0.90f),
+                size = Size(w * 0.72f, h * 0.08f)
             )
         }
 
@@ -195,41 +485,20 @@ private fun IllustratedHeroSprite(
             )
         }
 
-        // 3. Motion Afterimage Ghost during Attack Strike or Limit Break
-        if (resolvedPose == SpritePose.ATTACK_STRIKE || resolvedPose == SpritePose.LIMIT_BREAK) {
-            val ghostShift = if (facingLeft) w * 0.10f else -w * 0.10f
-            withTransform({
-                translate(left = ghostShift, top = -2f)
-                scale(scaleX = if (facingLeft) 1f else -1f, scaleY = 1f, pivot = Offset(w * 0.5f, h * 0.5f))
-            }) {
-                drawImage(
-                    image = imageBitmap,
-                    dstOffset = IntOffset.Zero,
-                    dstSize = IntSize(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1)),
-                    alpha = 0.35f,
-                    filterQuality = FilterQuality.High
-                )
-            }
+        val isFrameAnimated = activeSpec != null
+
+        // 3. Subtle Organic Idle Breathing (disabled during frame-by-frame action playback)
+        val breathScaleY = when {
+            isFrameAnimated -> 1f
+            resolvedPose == SpritePose.IDLE_A || resolvedPose == SpritePose.IDLE_B ->
+                1f + sin(breathProgress * 2f * PI.toFloat()) * 0.024f
+            resolvedPose == SpritePose.GUARD_HURT -> 0.94f
+            resolvedPose == SpritePose.VICTORY_A || resolvedPose == SpritePose.VICTORY_B -> 1.03f
+            else -> 1f
         }
 
-        // 4. Subtle Organic Idle Breathing (vertical sinusoidal scaling)
-        val breathScaleY = if (resolvedPose == SpritePose.IDLE_A || resolvedPose == SpritePose.IDLE_B) {
-            1f + sin(breathProgress * 2f * PI.toFloat()) * 0.024f
-        } else if (resolvedPose == SpritePose.GUARD_HURT) {
-            0.94f
-        } else if (resolvedPose == SpritePose.VICTORY_A || resolvedPose == SpritePose.VICTORY_B) {
-            1.03f
-        } else {
-            1f
-        }
-
-        // Dynamic body angle
-        val bodyAngle = when (resolvedPose) {
-            SpritePose.ATTACK_WINDUP -> if (facingLeft) 5f else -5f
-            SpritePose.ATTACK_STRIKE, SpritePose.LIMIT_BREAK -> if (facingLeft) -7f else 7f
-            SpritePose.GUARD_HURT -> if (facingLeft) 9f else -9f
-            else -> 0f
-        }
+        // Never tilt illustrated hero artwork artificially sideways.
+        val bodyAngle = 0f
 
         withTransform({
             scale(
@@ -237,30 +506,30 @@ private fun IllustratedHeroSprite(
                 scaleY = breathScaleY,
                 pivot = Offset(w * 0.5f, h * 0.94f)
             )
-            if (bodyAngle != 0f) {
-                rotate(degrees = bodyAngle, pivot = Offset(w * 0.5f, h * 0.70f))
-            }
         }) {
-            // Main Character Sprite Draw
-            drawImage(
-                image = imageBitmap,
-                dstOffset = IntOffset.Zero,
-                dstSize = IntSize(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1)),
-                alpha = if (resolvedPose == SpritePose.DEFEATED) 0.35f else 1f,
-                colorFilter = if (ambientTint != null && ambientTint != Color.Transparent) ColorFilter.tint(ambientTint, BlendMode.Modulate) else null,
-                filterQuality = FilterQuality.High
-            )
-
-            // 5. White Hit-Flash Silhouette on Impact
-            if (isHurt) {
+            drawContext.canvas.withSaveLayer(Rect(0f, 0f, w, h), saveLayerPaint) {
                 drawImage(
-                    image = imageBitmap,
-                    dstOffset = IntOffset.Zero,
-                    dstSize = IntSize(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1)),
-                    alpha = 0.85f,
-                    colorFilter = ColorFilter.tint(Color.White, BlendMode.SrcAtop),
+                    image = currentBitmap,
+                    dstOffset = dstOffset,
+                    dstSize = dstSize,
+                    alpha = if (resolvedPose == SpritePose.DEFEATED) 0.35f else 1f,
+                    colorFilter = if (ambientTint != null && ambientTint != Color.Transparent) {
+                        ColorFilter.tint(ambientTint, BlendMode.Modulate)
+                    } else null,
                     filterQuality = FilterQuality.High
                 )
+
+                // Isolated White Hit-Flash Silhouette on Impact (no rectangular alpha bleed)
+                if (isHurt) {
+                    drawImage(
+                        image = currentBitmap,
+                        dstOffset = dstOffset,
+                        dstSize = dstSize,
+                        alpha = 0.82f,
+                        colorFilter = ColorFilter.tint(Color.White, BlendMode.SrcAtop),
+                        filterQuality = FilterQuality.High
+                    )
+                }
             }
         }
     }
@@ -276,8 +545,11 @@ fun PixelHeroSprite(
     pose: SpritePose? = null,
     drawShadow: Boolean = true,
     isHurt: Boolean = false,
-    actionProgress: Float = 0f,
-    ambientTint: Color? = null
+    actionProgress: Float? = null,
+    ambientTint: Color? = null,
+    animationState: CharacterAnimationState? = null,
+    playbackSpeed: Float = 1f,
+    onAnimationComplete: (() -> Unit)? = null
 ) {
     val resolvedPose = pose ?: if (frame % 2 == 1) SpritePose.IDLE_B else SpritePose.IDLE_A
 
@@ -292,7 +564,10 @@ fun PixelHeroSprite(
             drawShadow = drawShadow,
             isHurt = isHurt,
             actionProgress = actionProgress,
-            ambientTint = ambientTint
+            ambientTint = ambientTint,
+            animationState = animationState,
+            playbackSpeed = playbackSpeed,
+            onAnimationComplete = onAnimationComplete
         )
         return
     }
@@ -466,7 +741,7 @@ fun PixelHeroSprite(
                 style = weaponStyle,
                 pose = resolvedPose,
                 facingLeft = facingLeft,
-                actionProgress = actionProgress,
+                actionProgress = actionProgress ?: 0f,
                 glowColor = magicAccent
             )
         }
